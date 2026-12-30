@@ -85,3 +85,9 @@ python -m pytest life_agent
 ```
 
 They use a scripted stand-in for Claude, so they are free and need no key.
+
+## On an iPad or phone
+
+`life_agent_web/index.html` is the same agent as a private page inside the Claude app. It uses your
+Claude account instead of an API key, and saves to that page's own storage, so the two versions
+don't share tasks. It only works when published as a Claude artifact, not opened as a file.
