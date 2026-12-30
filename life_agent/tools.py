@@ -7,6 +7,7 @@ call add_task with this input", and run_tool() decides whether that happens.
 import json
 import sqlite3
 
+from .learning import TOPICS
 from .store import PRIORITIES, STATUSES
 
 DATE = {"type": "string", "description": "YYYY-MM-DD"}
@@ -59,14 +60,29 @@ TOOLS = [
                "required": ["start_time", "end_time", "title"],
                "additionalProperties": False}}},
           ["plan_date", "items"]),
+    _tool("get_history",
+          "See what was planned on past days and whether it got done. Defaults to 14 days. "
+          "'not tracked' means the item had no task, so its outcome is unknown.",
+          {"days": {"type": "integer", "description": "1 to 90"}}),
+    _tool("change_learning",
+          "Update your notes about the user, which you see at the start of every session. To correct "
+          "a note, remove the old wording and add the new one in the same call. Topics: "
+          + "; ".join(f"{name} = {meaning}" for name, meaning in TOPICS.items()),
+          {"topic": {"type": "string", "enum": list(TOPICS)},
+           "add": {"type": "array", "items": {"type": "string"},
+                   "description": "New notes, one short fact each"},
+           "remove": {"type": "array", "items": {"type": "string"},
+                      "description": "Existing notes to remove, worded exactly as they are"}},
+          ["topic"]),
 ]
 
 # Tools that run without asking. Anything not listed here needs a yes, so a new
 # tool (send_email, say) is safe by default even if you forget to think about it.
-RUNS_FREELY = {"add_task", "list_tasks", "update_task", "get_plan", "save_plan"}
+RUNS_FREELY = {"add_task", "list_tasks", "update_task", "get_plan", "save_plan",
+               "get_history", "change_learning"}
 
 
-def run_tool(store, name, tool_input, approve):
+def run_tool(store, learning, name, tool_input, approve):
     """Run one tool call. Returns (text for Claude, whether it failed).
 
     Problems are returned rather than raised, so Claude can read them and fix its request.
@@ -76,8 +92,9 @@ def run_tool(store, name, tool_input, approve):
     try:
         if name not in RUNS_FREELY and not approve(_describe(store, name, tool_input)):
             return "The user said no. Nothing was changed. Don't retry unless they ask.", True
-        result = getattr(store, name)(**tool_input)
-    except (TypeError, ValueError, sqlite3.Error) as error:
+        owner = learning if name == "change_learning" else store
+        result = getattr(owner, name)(**tool_input)
+    except (TypeError, ValueError, OSError, sqlite3.Error) as error:
         return f"Error: {error}", True
     return json.dumps(result), False
 

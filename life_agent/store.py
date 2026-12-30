@@ -1,7 +1,7 @@
 """Storage: every SQL statement lives here. Nothing in this file knows about AI."""
 
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -159,6 +159,25 @@ class Store:
                FROM plan_items p LEFT JOIN tasks t ON t.id = p.task_id
                WHERE p.plan_date = ? ORDER BY p.start_time""",
             (plan_date,),
+        )
+        return [dict(row) for row in rows]
+
+    def get_history(self, days=14):
+        """What was planned on each past day, and whether it got done. Excludes today."""
+        if type(days) is not int or not 1 <= days <= 90:
+            raise ValueError("days must be a whole number from 1 to 90")
+        today = date.today()
+        rows = self.conn.execute(
+            """SELECT p.plan_date, p.start_time, p.end_time, p.title,
+                      t.priority, t.estimate_minutes,
+                      CASE WHEN t.id IS NULL THEN 'not tracked'
+                           WHEN t.status = 'open' THEN 'still open'
+                           WHEN date(t.completed_at) <= p.plan_date THEN 'done on time'
+                           ELSE 'done later' END AS outcome
+               FROM plan_items p LEFT JOIN tasks t ON t.id = p.task_id
+               WHERE p.plan_date >= ? AND p.plan_date < ?
+               ORDER BY p.plan_date, p.start_time""",
+            ((today - timedelta(days=days)).isoformat(), today.isoformat()),
         )
         return [dict(row) for row in rows]
 

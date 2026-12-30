@@ -4,11 +4,13 @@ They check our code (storage rules, approvals, the loop), not how clever Claude 
 """
 
 import json
+from datetime import date, timedelta
 from types import SimpleNamespace as Obj
 
 import pytest
 
 from life_agent.agent import MAX_STEPS, Agent, AgentError
+from life_agent.learning import MAX_NOTES, Learning
 from life_agent.store import Store
 from life_agent.tools import RUNS_FREELY, TOOLS, run_tool
 
@@ -16,6 +18,11 @@ from life_agent.tools import RUNS_FREELY, TOOLS, run_tool
 @pytest.fixture
 def store():
     return Store(":memory:")
+
+
+@pytest.fixture
+def learning(tmp_path):
+    return Learning(tmp_path / "learning")
 
 
 def never_ask(description):
@@ -109,13 +116,13 @@ def test_plan_is_sorted_and_survives_task_deletion(store):
 
 # --- tools and approval ----------------------------------------------------
 
-def test_every_tool_matches_a_store_method():
+def test_every_tool_matches_a_real_method():
     names = {tool["name"] for tool in TOOLS}
-    assert all(callable(getattr(Store, name)) for name in names)
+    assert all(callable(getattr(Store, name, None) or getattr(Learning, name, None)) for name in names)
     assert names - RUNS_FREELY == {"delete_task"}
 
 
-def test_delete_happens_only_after_a_yes(store):
+def test_delete_happens_only_after_a_yes(store, learning):
     task = store.add_task("Old idea")
     asked = []
 
@@ -123,11 +130,11 @@ def test_delete_happens_only_after_a_yes(store):
         asked.append(description)
         return False
 
-    _, failed = run_tool(store, "delete_task", {"task_id": task["id"]}, refuse)
+    _, failed = run_tool(store, learning, "delete_task", {"task_id": task["id"]}, refuse)
     assert failed and len(store.list_tasks()) == 1
     assert "Old idea" in asked[0]  # shows the real title, not just an id
 
-    _, failed = run_tool(store, "delete_task", {"task_id": task["id"]}, lambda _: True)
+    _, failed = run_tool(store, learning, "delete_task", {"task_id": task["id"]}, lambda _: True)
     assert not failed and store.list_tasks() == []
 
 
@@ -135,16 +142,16 @@ def test_delete_happens_only_after_a_yes(store):
     ("add_task", {}), ("add_task", {"title": "x", "colour": "red"}),
     ("update_task", {"task_id": 99, "status": "done"}), ("delete_task", {"task_id": 99}),
     ("delete_task", {}), ("conn", {}), ("get_task", {"task_id": 1})])
-def test_bad_tool_calls_become_messages_not_crashes(store, name, tool_input):
-    output, failed = run_tool(store, name, tool_input, never_ask)
+def test_bad_tool_calls_become_messages_not_crashes(store, learning, name, tool_input):
+    output, failed = run_tool(store, learning, name, tool_input, never_ask)
     assert failed and output
 
 
 # --- the loop --------------------------------------------------------------
 
-def test_loop_runs_all_tools_and_returns_results_together(store):
+def test_loop_runs_all_tools_and_returns_results_together(store, learning):
     client = FakeClient(calls(("add_task", {"title": "Buy milk"}), ("add_task", {})), text("Added."))
-    assert Agent(client, store, never_ask).send("buy milk") == "Added."
+    assert Agent(client, store, learning, never_ask).send("buy milk") == "Added."
     assert [t["title"] for t in store.list_tasks()] == ["Buy milk"]
     good, bad = client.sent[1][-1]["content"]
     assert (good["tool_use_id"], good["is_error"]) == ("call_0", False)
@@ -154,9 +161,9 @@ def test_loop_runs_all_tools_and_returns_results_together(store):
 
 @pytest.mark.parametrize("failure", [
     text("", "refusal"), text("cut o", "max_tokens"), ConnectionError(), KeyboardInterrupt()])
-def test_failed_turn_leaves_the_conversation_usable(store, failure):
+def test_failed_turn_leaves_the_conversation_usable(store, learning, failure):
     client = FakeClient(text("Hi"), calls(("list_tasks", {})), failure, text("Back"))
-    agent = Agent(client, store, never_ask)
+    agent = Agent(client, store, learning, never_ask)
     agent.send("hello")
     before = list(agent.messages)
     with pytest.raises((AgentError, ConnectionError, KeyboardInterrupt)):
@@ -165,16 +172,85 @@ def test_failed_turn_leaves_the_conversation_usable(store, failure):
     assert agent.send("again") == "Back"
 
 
-def test_truncated_tool_calls_are_not_run(store):
+def test_truncated_tool_calls_are_not_run(store, learning):
     response = calls(("add_task", {"title": "half a ti"}))
     response.stop_reason = "max_tokens"
     with pytest.raises(AgentError):
-        Agent(FakeClient(response), store, never_ask).send("add something")
+        Agent(FakeClient(response), store, learning, never_ask).send("add something")
     assert store.list_tasks() == []
 
 
-def test_loop_gives_up_eventually(store):
+def test_loop_gives_up_eventually(store, learning):
     client = FakeClient(*[calls(("list_tasks", {})) for _ in range(MAX_STEPS + 1)])
     with pytest.raises(AgentError):
-        Agent(client, store, never_ask).send("loop forever")
+        Agent(client, store, learning, never_ask).send("loop forever")
     assert len(client.sent) == MAX_STEPS
+
+
+# --- learning --------------------------------------------------------------
+
+def test_notes_can_be_added_corrected_and_survive_restart(learning):
+    learning.change_learning("preferences", add=["Works 9 to 5", "Café on Fridays"])
+    learning.change_learning("preferences", add=["Works 10 to 6"], remove=["Works 9 to 5"])
+    text = Learning(learning.folder).read_all()
+    assert "Works 10 to 6" in text and "Café on Fridays" in text
+    assert "Works 9 to 5" not in text
+
+
+def test_notes_can_be_removed_as_displayed_and_are_not_duplicated(learning):
+    learning.change_learning("lessons", add=["Plan less", "Plan less"])
+    [line] = learning.change_learning("lessons", add=["Plan less"])["notes"]
+    assert learning.change_learning("lessons", remove=[line])["notes"] == []
+
+
+def test_hand_edits_are_kept(learning):
+    learning.change_learning("patterns", add=["First"])
+    path = learning.folder / "patterns.md"
+    path.write_text(path.read_text(encoding="utf-8") + "My own comment\n- My note\n", encoding="utf-8")
+    learning.change_learning("patterns", add=["Second"], remove=["My note"])
+    text = path.read_text(encoding="utf-8")
+    assert "My own comment" in text and "First" in text and "Second" in text
+    assert "My note" not in text
+
+
+@pytest.mark.parametrize("bad", [
+    {"topic": "../secrets", "add": ["x"]}, {"topic": "lessons"},
+    {"topic": "lessons", "add": ["new"], "remove": ["never saved"]},
+    {"topic": "lessons", "add": "not a list"}, {"topic": "lessons", "add": [" "]},
+    {"topic": "lessons", "add": ["x" * 301]},
+    {"topic": "lessons", "add": [f"note {n}" for n in range(MAX_NOTES + 1)]}])
+def test_bad_note_changes_do_nothing(store, learning, bad):
+    before = learning.read_all()
+    _, failed = run_tool(store, learning, "change_learning", bad, never_ask)
+    assert failed and learning.read_all() == before
+
+
+def test_history_reports_outcomes(store):
+    day = (date.today() - timedelta(days=2)).isoformat()
+    ids = [store.add_task(title)["id"] for title in ("on time", "late", "open")]
+    for task_id in ids[:2]:
+        store.update_task(task_id, status="done")
+    store.conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (f"{day}T12:00:00", ids[0]))
+    store.save_plan(day, [slot(f"{9 + n:02}:00", f"{10 + n:02}:00", task_id=task_id)
+                          for n, task_id in enumerate([*ids, None])])
+    store.save_plan(date.today().isoformat(), [slot("09:00", "10:00")])
+    assert [row["outcome"] for row in store.get_history()] == [
+        "done on time", "done later", "still open", "not tracked"]
+
+
+def test_saved_notes_reach_claude_in_the_next_session(store, learning):
+    learning.change_learning("preferences", add=["Hates mornings"])
+    assert "Hates mornings" in Agent(FakeClient(), store, learning, never_ask).system
+
+
+def test_review_happens_once_a_day_and_is_retried_after_failure(store, learning):
+    client = FakeClient(text("first ever"), ConnectionError(), text("reviewed"), text("normal"))
+    agent = Agent(client, store, learning, never_ask)
+    agent.send("a")
+    (learning.folder / "last_review.txt").write_text("2020-01-01", encoding="utf-8")
+    with pytest.raises(ConnectionError):
+        agent.send("b")
+    agent.send("c")
+    agent.send("d")
+    marked = ["[Learning review due]" in sent[-1]["content"] for sent in client.sent]
+    assert marked == [False, True, True, False]

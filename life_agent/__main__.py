@@ -8,10 +8,12 @@ from pathlib import Path
 import anthropic
 
 from .agent import Agent, AgentError
+from .learning import Learning
 from .store import Store
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "life_agent.db"
-HELP = "/tasks = open tasks, /today = today's plan, /quit = leave. Anything else goes to Claude."
+HELP = ("/tasks = open tasks, /today = today's plan, /learning = what I've learned about you, "
+        "/quit = leave. Anything else goes to Claude.")
 
 
 def ask_approval(description):
@@ -39,11 +41,13 @@ def format_plan(items):
 
 
 def respond(agent, store, text):
-    # These two read the database directly: instant, free, and no API key needed.
+    # These read your files directly: instant, free, and no API key needed.
     if text == "/tasks":
         return format_tasks(store.list_tasks())
     if text == "/today":
         return format_plan(store.get_plan(date.today().isoformat()))
+    if text == "/learning":
+        return agent.learning.read_all()
     if text.startswith("/"):
         return HELP
     client = agent.client
@@ -65,8 +69,10 @@ def respond(agent, store, text):
 
 
 def main():
-    store = Store(os.environ.get("LIFE_AGENT_DB", DEFAULT_DB))
-    agent = Agent(anthropic.Anthropic(), store, ask_approval)
+    db_path = Path(os.environ.get("LIFE_AGENT_DB", DEFAULT_DB))
+    store = Store(db_path)
+    learning = Learning(db_path.parent / "life_agent_learning")
+    agent = Agent(anthropic.Anthropic(), store, learning, ask_approval)
     if len(sys.argv) > 1:
         print(respond(agent, store, " ".join(sys.argv[1:])))
         return

@@ -8,3 +8,6 @@ __pycache__/
 
 #OS
 .DS_Store
+
+# Life agent: personal notes about the user
+life_agent_learning/

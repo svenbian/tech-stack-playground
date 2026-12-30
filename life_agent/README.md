@@ -3,7 +3,7 @@
 A terminal assistant that keeps your task list and plans your day. You talk to it normally; it
 stores everything in a SQLite file on your computer (`life_agent.db`, ignored by git).
 
-What you type, plus any tasks and plans it looks up, is sent to the Claude API. API use is billed.
+What you type, its notes about you, and any tasks and plans it looks up are sent to the Claude API. API use is billed.
 
 ## Set it up
 
@@ -30,8 +30,28 @@ python -m life_agent "plan my day"    # one question, then exit
 Try: *"I need to renew my passport by 20 January and call the dentist"*, then
 *"Plan tomorrow, I'm free 9 to 1"*.
 
-`/tasks` and `/today` read the database directly, so they are instant, free and work without a key.
-Set `LIFE_AGENT_DB` to keep the data somewhere else.
+`/tasks`, `/today` and `/learning` read your files directly, so they are instant, free and work without a key.
+Set `LIFE_AGENT_DB` to keep the data somewhere else; the learning folder sits next to it.
+
+## How it learns
+
+It keeps short, dated notes about you in `life_agent_learning/` (ignored by git):
+
+| File | Holds |
+|---|---|
+| `preferences.md` | What you've told it: working hours, routines, planning style |
+| `patterns.md` | What your history shows, such as which kinds of task get postponed |
+| `lessons.md` | How it should work differently |
+
+- **Straight away:** when you state a preference or correct it, it saves a note.
+- **Daily review:** on your first message of each day you use it, it compares recent plans with what
+  got done, then updates its notes. This adds a little cost to that message.
+- **Every session:** it starts by reading the notes.
+
+The model itself doesn't change. It "learns" because better notes go into each conversation. If a
+note is wrong, tell it, or edit the file yourself and restart.
+
+The review relies on tasks being marked done, so tell it when you finish something.
 
 ## How it works
 
@@ -48,6 +68,7 @@ you -> agent.py -> Claude: "call add_task with {title: ...}"
 | `store.py` | SQL, and rules that hold whoever is calling (no overlapping plans, for example) |
 | `tools.py` | How a model is told what it can do, and how approval works |
 | `agent.py` | The agent loop, the core of any agent |
+| `learning.py` | How an agent remembers things between sessions |
 | `__main__.py` | The terminal interface and error messages |
 
 Three ideas worth noticing:

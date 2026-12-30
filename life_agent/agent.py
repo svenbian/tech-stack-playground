@@ -23,6 +23,18 @@ When planning a day:
 - Put deadlines and high priorities first. Say what you left out and why.
 - For today, only plan time that is still ahead.
 
+Learning about the user:
+- Your notes from earlier sessions are at the end of these instructions. Apply them, but what the
+  user says now always wins.
+- When they state a lasting preference or correct how you work, save it with change_learning
+  straight away. Don't save one-off details; those belong in tasks and plans.
+- When a message is marked [Learning review due], deal with the message first. Then check
+  get_history and update your notes: add what is new, merge duplicates, and remove what no longer
+  holds. If nothing changed, change nothing.
+- Call something a pattern only after seeing it at least three times, and say how often in the note.
+- Don't note health, money, relationships or other sensitive matters unless they ask you to.
+- Whenever you change your notes, tell them what changed in one line.
+
 You can only do what your tools do. You have no access to email, calendars or reminders, so say so
 if asked. Replies are shown in a plain terminal: keep them short and avoid Markdown tables."""
 
@@ -32,9 +44,13 @@ class AgentError(Exception):
 
 
 class Agent:
-    def __init__(self, client, store, approve):
+    def __init__(self, client, store, learning, approve):
         self.client = client
         self.store = store
+        self.learning = learning
+        # Read once per session. Editing the start of a conversation part-way through would
+        # undo prompt caching, and Claude already sees new notes as it saves them.
+        self.system = f"{SYSTEM}\n\n# Your notes about the user\n\n{learning.read_all()}"
         self.approve = approve  # function: description -> True or False
         self.messages = []      # the API has no memory, so we resend this every time
 
@@ -42,21 +58,26 @@ class Agent:
         """Handle one user message and return Claude's final reply."""
         start = len(self.messages)
         now = datetime.now().strftime("%A %Y-%m-%d %H:%M")
-        self.messages.append({"role": "user", "content": f"[Now: {now}]\n{text}"})
+        review = self.learning.review_due()
+        marker = "[Learning review due]\n" if review else ""
+        self.messages.append({"role": "user", "content": f"[Now: {now}]\n{marker}{text}"})
         try:
-            return self._loop()
+            reply = self._loop()
         except BaseException:
             # Drop the half-finished turn (even on Ctrl+C) so the next message starts
             # from a valid conversation. Changes already saved to the database stay.
             del self.messages[start:]
             raise
+        if review:  # only after success, so a failed turn is reviewed next time instead
+            self.learning.mark_reviewed()
+        return reply
 
     def _loop(self):
         for _ in range(MAX_STEPS):
             response = self.client.beta.messages.create(
                 model=MODEL,
                 max_tokens=16000,
-                system=SYSTEM,
+                system=self.system,
                 tools=TOOLS,
                 messages=self.messages,
                 output_config={"effort": "medium"},
@@ -80,7 +101,8 @@ class Agent:
             results = []
             for block in response.content:
                 if block.type == "tool_use":
-                    output, failed = run_tool(self.store, block.name, block.input, self.approve)
+                    output, failed = run_tool(self.store, self.learning, block.name,
+                                              block.input, self.approve)
                     results.append({"type": "tool_result", "tool_use_id": block.id,
                                     "content": output, "is_error": failed})
             self.messages.append({"role": "user", "content": results})
