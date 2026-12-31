@@ -1,4 +1,33 @@
-{"skill": "97be1c24.400fccc3", "harness": "1.1", "name": "Daily Plan", "prompt": "A home screen widget that shows my daily plan. Small: the current item, or the next one if I'm between items, with its start and end time. Medium: the next 3 to 4 items as a list, times on the left, titles on the right. Highlight the current item and dim finished ones. Refresh at the start and end of each item, and at least every 15 minutes. Show \"No plan for today\" when the list is empty. Fetch the data from a URL in one marked constant; if that fails, show the last saved data and a small \"offline\" label. Clean, minimal, light and dark mode. Start with a sample plan.",
-"look": {"level": 3, "style": "Day arc", "idea": "What am I doing now, or next?", "hero": "The current or next item, with its times", "archetype": "arc", "palette": "pale mint, deep ink, teal", "type": "rounded, bold hero, 15 pt rows"},
-"hosts": [], "location": false, "settings": [], "connector": null,
-"updates": [{"kind": "clock", "origin": "asked", "words": "Refresh at the start and end of each item, and at least every 15 minutes", "every": 15}]}
+{
+ "skill": "97be1c24.2a823930",
+ "harness": "1.1",
+ "name": "Daily Plan",
+ "prompt": "A home screen widget that shows my daily plan. Small: the current item, or the next one if I'm between items, with its start and end time. Medium: the next 3 to 4 items as a list, times on the left, titles on the right. Highlight the current item and dim finished ones. Refresh at the start and end of each item, and at least every 15 minutes. Show \"No plan for today\" when the list is empty. Fetch the data from a URL in one marked constant; if that fails, show the last saved data and a small \"offline\" label. Clean, minimal, light and dark mode. I tell you schedule changes in the chat, by day.",
+ "look": {
+  "level": 3,
+  "style": "Day arc",
+  "idea": "What am I doing now, or next?",
+  "hero": "The current or next item, with its times",
+  "archetype": "arc",
+  "palette": "pale mint, deep ink, teal",
+  "type": "rounded, bold hero, 15 pt rows"
+ },
+ "hosts": [],
+ "location": false,
+ "settings": [],
+ "connector": null,
+ "updates": [
+  {
+   "kind": "clock",
+   "origin": "asked",
+   "words": "Refresh at the start and end of each item, and at least every 15 minutes",
+   "every": 15
+  },
+  {
+   "kind": "chat",
+   "origin": "asked",
+   "words": "How about just the schedule?"
+  }
+ ],
+ "feed": true
+}

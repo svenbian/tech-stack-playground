@@ -1,22 +1,14 @@
 // DAILY PLAN WIDGET
-// Shows today's plan from a JSON list like SAMPLE_PLAN below.
+// Shows today's plan. The schedule is kept apart from this code, in data.json:
+// {"at": "<time of the last change>", "plans": {"2026-12-31": [
+//   {"start_time": "07:30", "end_time": "08:00", "title": "Eat breakfast"}]}}
+// Times are 24-hour, local, and items must not overlap.
 
 // ===== 1. WHERE THE PLAN COMES FROM: CHANGE THIS ONE LINE =====
-// Empty = use the sample plan. To use your own, put its https address here,
-// and add the address's host name to "hosts" in widget.json.
+// Empty = use data.json. To fetch a list from the web instead, put its https
+// address here, and add the address's host name to "hosts" in widget.json.
 const PLAN_URL = "";
 // ==============================================================
-
-// 24-hour local times. Items must not overlap.
-const SAMPLE_PLAN = [
-  { start_time: "07:30", end_time: "08:00", title: "Eat breakfast" },
-  { start_time: "08:15", end_time: "09:00", title: "Morning walk" },
-  { start_time: "09:30", end_time: "11:00", title: "Study Python" },
-  { start_time: "11:30", end_time: "12:00", title: "Call the dentist" },
-  { start_time: "13:00", end_time: "14:30", title: "Work on CV" },
-  { start_time: "17:30", end_time: "18:30", title: "Gym" },
-  { start_time: "21:00", end_time: "22:00", title: "Read" },
-];
 
 // ===== 2. COLORS: each has a light mode and a dark mode value =====
 const GROUND = { light: "#F3FBFA", dark: "#0C1B1A" };
@@ -31,7 +23,8 @@ const LEFT = { maxWidth: "infinity", frameAlign: "leading" };
 const t = (s, font, weight, o = {}) => Text(String(s), { font, weight, color: INK, lineLimit: 1, ...o });
 const minutes = time => +time.slice(0, 2) * 60 + +time.slice(3);
 const settingsOf = ctx => ctx.settings ?? Object.fromEntries(Object.entries(widget.settings).map(([key, s]) => [key, s.default]));
-const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); };
+const two = n => String(n).padStart(2, "0");
+const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()); };
 const span = i => i.start_time + "–" + i.end_time;
 
 // Keep only items that make sense, in time order, so one bad item can't break the widget.
@@ -42,7 +35,7 @@ const clean = list => list
   .sort((a, b) => (a.start_time < b.start_time ? -1 : 1)).slice(0, 40);
 
 // A saved plan counts only on the day it was fetched, so yesterday's never shows as today's.
-const planOf = ctx => (!PLAN_URL ? SAMPLE_PLAN : ctx.state.day === dayKey(ctx.now) ? ctx.state.items : []);
+const planOf = ctx => (!PLAN_URL ? ctx.state.plans?.[dayKey(ctx.now)] ?? [] : ctx.state.day === dayKey(ctx.now) ? ctx.state.items : []);
 
 // Everything the pictures need to know about this moment.
 function look(ctx) {
@@ -95,12 +88,16 @@ function plan(ctx, v, height, rows) {
 widget = {
   layout: 2,
   settings: { showCompleted: { title: "Show completed", type: "toggle", default: true } },
-  initialState: { items: [], day: "", offline: false },
+  initialState: { plans: {}, items: [], day: "", offline: false },
   refreshMinutes: 15,
 
   // Runs about every 15 minutes. iOS picks the exact moment.
   async load(ctx) {
-    if (!PLAN_URL) return;
+    if (!PLAN_URL) {
+      const plans = storage.get("data", null)?.plans ?? {};
+      ctx.state.plans = Object.fromEntries(Object.entries(plans).map(([day, list]) => [day, clean(list)]));
+      return;
+    }
     try {
       const reply = await fetch(PLAN_URL);
       if (!reply.ok) throw new Error("HTTP " + reply.status);
